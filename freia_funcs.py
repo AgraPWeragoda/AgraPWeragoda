@@ -79,6 +79,16 @@ class CrossConvolutions(nn.Module):
 
         self.lr = nn.LeakyReLU(self.leaky_slope)
 
+        # --- NEW: Symmetric connections between scale 0 and scale 2 ---
+        # Connection from scale 2 up to scale 0 (4x upsample)
+        self.up_conv20 = nn.Conv2d(channels_hidden, channels,
+                                   kernel_size=kernel_size, padding=pad, bias=True, padding_mode=pad_mode)
+        # Connection from scale 0 down to scale 2 (4x downsample)
+        self.down_conv02 = nn.Conv2d(channels_hidden, channels,
+                                     kernel_size=kernel_size, padding=pad,
+                                     bias=not batch_norm, stride=4, padding_mode=pad_mode)
+
+
     def forward(self, x0, x1, x2):
         out0 = self.conv_scale0_0(x0)
         out1 = self.conv_scale1_0(x1)
@@ -98,9 +108,16 @@ class CrossConvolutions(nn.Module):
         y0_down = self.down_conv01(y0)
         y1_down = self.down_conv12(y1)
 
-        out0 = out0 + y1_up
+        # --- NEW: Symmetric feature exchange between scales 0 and 2 ---
+        # Upsample y2 by 4x (2x -> 2x) to match y0's resolution
+        y2_up_to_0 = self.up_conv20(self.upsample(self.upsample(y2)))
+        # Downsample y0 by 4x to match y2's resolution
+        y0_down_to_2 = self.down_conv02(y0)
+
+
+        out0 = out0 + y1_up + y2_up_to_0
         out1 = out1 + y0_down + y2_up
-        out2 = out2 + y1_down
+        out2 = out2 + y1_down + y0_down_to_2
 
         if c.use_gamma:
             out0 = out0 * self.gamma0
